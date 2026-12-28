@@ -2,17 +2,19 @@
 // SPDX-License-Identifier: MIT
 
 /**
- * The arrangement's sections: from Song.cue_points (locators), or from the
- * clips of a track named "song parts" (any case, anywhere in the name) laid
- * end to end across the arrangement -- whichever a project actually uses.
- * Read-only: nothing here writes back into Live. The section playing is lit
- * and flashes while the transport runs, with a line at the playing position
- * and each section's length shown in seconds and in measures.
+ * The arrangement's sections, one row per section in a scrollable list: from
+ * Song.cue_points (locators), or from the clips of a track named "song parts"
+ * (any case, anywhere in the name) laid end to end across the arrangement --
+ * whichever a project actually uses. Read-only: nothing here writes back
+ * into Live. Each row is tinted the clip's own colour (locators have none, so
+ * that source stays neutral), shows its length in seconds and in measures,
+ * and the section playing is lit, flashes while the transport runs, and
+ * fills with a bar for how far it has got.
  *
  *     const block = new Arrangement(live);
  */
 import { Block, make } from "./block.js";
-import { value } from "./live.js";
+import { hex, value } from "./live.js";
 import { beatsToMeasures, beatsToSeconds, formatMeasures, formatSeconds } from "./time.js";
 
 const TRACK_NAME = /song parts/i;
@@ -20,6 +22,13 @@ const TRACK_NAME = /song parts/i;
 // matching "song parts"), a track's arrangement clips, or the song's cue points
 const WATCH = /^\/(live(\/(tracks(\/\d+(\/arrangement_clips(\/\d+)?)?)?|cue_points(\/\d+)?)?)?)?$/;
 const KEY = name => `liveoscquery-arrangement-source:${name}`;
+const DEFAULT_COLOR = "#1d1d21";
+
+/** Pads.js's own rule of thumb for when a background needs dark text instead of light. */
+const dark = color => {
+  const [r, g, b] = [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16));
+  return r * 0.3 + g * 0.59 + b * 0.11 > 110;
+};
 
 async function cuePointSections(live) {
   const node = await live.node("/live/cue_points").catch(() => undefined);
@@ -31,7 +40,7 @@ async function cuePointSections(live) {
     const next = points[i + 1];
     // the last locator has no end: give it the previous section's length, or 16 bars, so it draws at all
     const end = next ? next.time : c.time + (points.length > 1 ? c.time - points[i - 1].time : 64);
-    return { address: c.address, name: c.name, start: c.time, end };
+    return { address: c.address, name: c.name, start: c.time, end, color: null };   // locators carry no colour in Live
   });
 }
 
@@ -48,7 +57,8 @@ async function clipSections(live, track) {
   const node = await live.node(`${track}/arrangement_clips`).catch(() => undefined);
   return Object.entries(node?.CONTENTS ?? {})
     .map(([n, clip]) => ({ address: `${track}/arrangement_clips/${n}`, name: value(clip, "name") ?? "",
-                          start: Number(value(clip, "start_time")), end: Number(value(clip, "end_time")) }))
+                          start: Number(value(clip, "start_time")), end: Number(value(clip, "end_time")),
+                          color: typeof value(clip, "color") === "number" ? hex(value(clip, "color")) : null }))
     .filter(c => Number.isFinite(c.start) && Number.isFinite(c.end) && c.end > c.start)
     .sort((a, b) => a.start - b.start);
 }
@@ -58,7 +68,7 @@ export class Arrangement extends Block {
   #source = null;          // "cue" | "clips", once a build has run
   #songName = null;
   #tabs = {};
-  #row; #playhead;
+  #list;
   #tempo = 120; #numerator = 4; #denominator = 4;
   #now = 0; #raf = 0;
 
@@ -72,17 +82,15 @@ export class Arrangement extends Block {
     for (const [source, button] of Object.entries(this.#tabs)) { button.hidden = true; button.onclick = () => this.#choose(source, true); }
     this.title.after(this.#tabs.clips, this.#tabs.cue);
     this.note = make("p", "note");
-    this.#row = make("div", "row");
-    this.#playhead = make("div", "playhead");
-    this.#row.append(this.#playhead);
-    this.body.append(this.#row, this.note);
+    this.#list = make("div", "list");
+    this.body.append(this.#list, this.note);
   }
 
   changed(paths) { if (paths.some(path => WATCH.test(path))) this.build(); }
 
   async build() {
     const mine = this.clear(), { live } = this;
-    this.go({});                                // no pagination: every section is shown at once, sized by its length
+    this.go({});                                // no pagination: the list scrolls instead
     this.#songName ??= await live.get("/live/name").catch(() => "");
     const [cue, track] = await Promise.all([cuePointSections(live), songPartsTrack(live)]);
     const clips = track ? await clipSections(live, track) : [];
@@ -125,59 +133,53 @@ export class Arrangement extends Block {
     this.element.classList.add("none");
     for (const button of Object.values(this.#tabs)) button.hidden = true;
     this.note.textContent = "No locators, and no track with “song parts” in its name. Mark up the arrangement in Live to see it here.";
-    this.#row.replaceChildren(this.#playhead);
+    this.#list.replaceChildren();
   }
 
   #draw() {
     this.element.classList.remove("none");
+    this.note.textContent = "";
     const sections = this.#sections[this.#source] ?? [];
-    this.#row.replaceChildren(this.#playhead);
     this.title.textContent = this.#source === "cue" ? "Arrangement — Locators" : "Arrangement — SONG PARTS";
-    // names and lengths are read fresh on every structural rebuild (changed()); a clip renamed
-    // or resized in Live while this view stays open is not tracked live, to avoid re-listening
-    // to every section's name each time #choose() switches tabs without a full rebuild
-    for (const section of sections) {
-      const div = make("div", "section"), name = make("span", "name", section.name || "(unnamed)"), length = make("span", "length");
-      div.style.flexGrow = Math.max(section.end - section.start, 1e-6);
-      div.append(name, length);
-      div.dataset.start = section.start;
-      div.dataset.end = section.end;
-      this.#row.append(div);
-    }
+    // names, colours and lengths are read fresh on every structural rebuild (changed()); a clip
+    // renamed, recoloured or resized in Live while this view stays open is not tracked live, to
+    // avoid re-listening to every section each time #choose() switches tabs without a rebuild
+    this.#list.replaceChildren(...sections.map(section => {
+      const row = make("div", "section"), fill = make("div", "fill");
+      const name = make("span", "name", section.name || "(unnamed)"), length = make("span", "length");
+      const color = section.color ?? DEFAULT_COLOR;
+      row.style.setProperty("--color", color);
+      row.classList.toggle("dark", dark(color));
+      row.append(fill, name, length);
+      row.dataset.start = section.start;
+      row.dataset.end = section.end;
+      return row;
+    }));
     this.#relabel();
-    this.#paintPlayhead();
+    this.#paintCurrent();
   }
 
   #relabel() {
-    for (const div of this.#row.children) {
-      if (!div.classList.contains("section")) continue;
+    for (const div of this.#list.children) {
       const start = Number(div.dataset.start), end = Number(div.dataset.end), beats = end - start;
-      div.lastElementChild.textContent = `${formatMeasures(beatsToMeasures(beats, this.#numerator, this.#denominator))} · ${formatSeconds(beatsToSeconds(beats, this.#tempo))}`;
+      div.querySelector(".length").textContent = `${formatMeasures(beatsToMeasures(beats, this.#numerator, this.#denominator))} · ${formatSeconds(beatsToSeconds(beats, this.#tempo))}`;
     }
   }
 
   #schedule() {
     if (this.#raf) return;
-    this.#raf = requestAnimationFrame(() => { this.#raf = 0; this.#paintPlayhead(); });
+    this.#raf = requestAnimationFrame(() => { this.#raf = 0; this.#paintCurrent(); });
   }
 
-  #paintPlayhead() {
-    const sections = this.#sections[this.#source] ?? [];
-    if (!sections.length) return;
-    const total = sections.at(-1).end - sections[0].start, at = this.#now - sections[0].start;
-    this.#playhead.style.left = `${Math.min(100, Math.max(0, total > 0 ? (at / total) * 100 : 0))}%`;
-    this.#playhead.hidden = total <= 0;
-    let current = null;
-    for (const div of this.#row.children) {
-      if (!div.classList.contains("section")) continue;
+  #paintCurrent() {
+    for (const div of this.#list.children) {
       const start = Number(div.dataset.start), end = Number(div.dataset.end);
-      const on = this.#now >= start && (this.#now < end || div === this.#row.lastElementChild);
+      const on = this.#now >= start && (this.#now < end || div === this.#list.lastElementChild);
       div.classList.toggle("current", on);
-      if (on) current = { div, start };
-    }
-    if (current) {
-      const elapsed = formatSeconds(beatsToSeconds(this.#now - current.start, this.#tempo));
-      current.div.title = `${current.div.firstElementChild.textContent} — ${elapsed} in`;
+      const fill = div.querySelector(".fill");
+      if (!on) { fill.style.width = "0%"; continue; }
+      fill.style.width = `${Math.min(100, Math.max(0, end > start ? ((this.#now - start) / (end - start)) * 100 : 0))}%`;
+      div.title = `${div.querySelector(".name").textContent} — ${formatSeconds(beatsToSeconds(this.#now - start, this.#tempo))} in`;
     }
   }
 }
@@ -191,16 +193,19 @@ function style() {
   sheet.replaceSync(`
     .block.arrangement .tab { font-size: 13px; }
     .block.arrangement > .body { display: block; position: relative; padding: 4px; }
-    .block.arrangement .row { position: relative; display: flex; align-items: stretch; height: 100%; min-height: 56px; gap: 2px; }
-    .block.arrangement .section { position: relative; min-width: 24px; display: flex; flex-direction: column; justify-content: center;
-      gap: 2px; padding: 4px 8px; overflow: hidden; background: #1d1d21; border-radius: 2px; }
-    .block.arrangement .section .name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .block.arrangement .section .length { font-size: 11px; color: #9b9a97; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .block.arrangement .section.current { background: #3a3a40; }
+    .block.arrangement .list { height: 100%; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+    .block.arrangement .section { position: relative; flex: none; min-height: 40px; display: flex; align-items: center;
+      justify-content: space-between; gap: 8px; padding: 0 12px; overflow: hidden; border-radius: 2px;
+      background: var(--color, #1d1d21); color: #f0efec; }
+    .block.arrangement .section.dark { color: #000; }
+    .block.arrangement .section .fill { position: absolute; inset: 0; width: 0%; background: rgba(255, 255, 255, .25); pointer-events: none; }
+    .block.arrangement .section.dark .fill { background: rgba(0, 0, 0, .18); }
+    .block.arrangement .section .name, .block.arrangement .section .length { position: relative; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .block.arrangement .section .name { font-weight: 600; }
+    .block.arrangement .section .length { font-size: 11px; opacity: .75; flex: none; }
+    .block.arrangement .section.current { outline: 2px solid #f0efec; outline-offset: -2px; }
     .block.arrangement.playing .section.current { animation: arrangement-blink var(--beat, .5s) steps(2, jump-none) infinite; }
-    @keyframes arrangement-blink { from { filter: brightness(1.35); } to { filter: brightness(.8); } }
-    @media (prefers-reduced-motion: reduce) { .block.arrangement.playing .section.current { animation: none; } }
-    .block.arrangement .playhead { position: absolute; top: 0; bottom: 0; width: 2px; background: #ff5a36; pointer-events: none; z-index: 1; }
-    .block.arrangement.none .row { display: none; }`);
+    @keyframes arrangement-blink { from { filter: brightness(1.25); } to { filter: brightness(.85); } }
+    @media (prefers-reduced-motion: reduce) { .block.arrangement.playing .section.current { animation: none; } }`);
   document.adoptedStyleSheets.push(sheet);
 }
