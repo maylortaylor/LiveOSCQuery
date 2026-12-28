@@ -24,6 +24,7 @@ const SET = /^\/(live(\/(tracks|scenes)(\/\d+)?)?)?$/, DEVICES = /\/devices|^\/(
 class PadBlock extends Block {
   constructor(live) {
     super(live);
+    style();
     this.press = {};
     for (const name of ["pads", "side", "foot", "corner"]) {
       const element = make("div", name);
@@ -326,6 +327,7 @@ class Steps extends PadBlock {
 /** Tiles in rows; the ones that are not shown are not listened to. */
 class TileBlock extends Block {
   #tiles = [];
+  constructor(live) { super(live); style(); }
   tile(address, look, parent = this.body) {
     const tile = new Tile(this.live, address, look);
     this.#tiles.push(tile);
