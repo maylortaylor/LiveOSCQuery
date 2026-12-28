@@ -44,13 +44,19 @@ async function cuePointSections(live) {
   });
 }
 
+const STEP = 32;    // as Mixer's own #strips() probes tracks: description() alone, not the whole subtree
+
+/** The first track whose name matches, probed a batch of description()s at a time -- cheap, unlike
+ * node("/live/tracks"), which would pull every track's entire subtree (devices, clips, sends...)
+ * just to read a name. */
 async function songPartsTrack(live) {
-  const node = await live.node("/live/tracks").catch(() => undefined);
-  for (const [n, track] of Object.entries(node?.CONTENTS ?? {})) {
-    const name = value(track, "name");
-    if (typeof name === "string" && TRACK_NAME.test(name)) return `/live/tracks/${n}`;
+  for (let first = 0; ; first += STEP) {
+    const addresses = Array.from({ length: STEP }, (_, i) => `/live/tracks/${first + i}`);
+    const names = await Promise.all(addresses.map(address => live.description(address).catch(() => undefined)));
+    const hit = names.findIndex(name => typeof name === "string" && TRACK_NAME.test(name));
+    if (hit >= 0) return addresses[hit];
+    if (names.at(-1) === undefined) return null;     // ran out of tracks
   }
-  return null;
 }
 
 async function clipSections(live, track) {
@@ -176,6 +182,7 @@ export class Arrangement extends Block {
       const start = Number(div.dataset.start), end = Number(div.dataset.end);
       const on = this.#now >= start && (this.#now < end || div === this.#list.lastElementChild);
       div.classList.toggle("current", on);
+      div.classList.toggle("past", !on && this.#now >= end);     // played already: muted, so what's left stands out
       const fill = div.querySelector(".fill");
       if (!on) { fill.style.width = "0%"; continue; }
       fill.style.width = `${Math.min(100, Math.max(0, end > start ? ((this.#now - start) / (end - start)) * 100 : 0))}%`;
@@ -204,8 +211,12 @@ function style() {
     .block.arrangement .section .name { font-weight: 600; }
     .block.arrangement .section .length { font-size: 11px; opacity: .75; flex: none; }
     .block.arrangement .section.current { outline: 2px solid #f0efec; outline-offset: -2px; }
-    .block.arrangement.playing .section.current { animation: arrangement-blink var(--beat, .5s) steps(2, jump-none) infinite; }
-    @keyframes arrangement-blink { from { filter: brightness(1.25); } to { filter: brightness(.85); } }
+    .block.arrangement.playing .section.current { animation: arrangement-breathe calc(var(--beat, .5s) * 4) ease-in-out infinite; }
+    @keyframes arrangement-breathe {
+      0%, 100% { filter: brightness(1) saturate(1); box-shadow: 0 0 0 0 rgba(240, 239, 236, 0) inset; }
+      50% { filter: brightness(1.18) saturate(1.15); box-shadow: 0 0 18px 1px rgba(240, 239, 236, .45) inset; }
+    }
+    .block.arrangement .section.past { filter: saturate(.3) brightness(.55); }
     @media (prefers-reduced-motion: reduce) { .block.arrangement.playing .section.current { animation: none; } }`);
   document.adoptedStyleSheets.push(sheet);
 }
