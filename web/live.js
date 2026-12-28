@@ -17,7 +17,7 @@ export function deviceHost(where = location) {
   return where.pathname.startsWith("/app/") ? where.host : `${where.hostname || "localhost"}:7120`;
 }
 
-const value = (node, name) => node?.CONTENTS?.[name]?.VALUE?.[0];
+export const value = (node, name) => node?.CONTENTS?.[name]?.VALUE?.[0];
 
 /** "#rrggbb" for a colour of Live, an integer. */
 export const hex = rgb => "#" + (rgb & 0xffffff).toString(16).padStart(6, "0");

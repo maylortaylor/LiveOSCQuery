@@ -25,8 +25,8 @@ export const blank = name => ({ format: 1, id: id(), name, pages: [{ name: "1", 
 export const copy = (surface, name) => ({ ...structuredClone(surface), id: id(), name });
 
 /** The blocks, and the size each is given when it is added. */
-export const SIZES = { clips: { w: 12, h: 6 }, steps: { w: 12, h: 6 }, device: { w: 12, h: 2 }, mixer: { w: 12, h: 8 } };
-const NAMES = { clips: "Clips", steps: "Steps", device: "Device", mixer: "Mixer" };
+export const SIZES = { clips: { w: 12, h: 6 }, steps: { w: 12, h: 6 }, device: { w: 12, h: 2 }, mixer: { w: 12, h: 8 }, arrangement: { w: 12, h: 2 } };
+const NAMES = { clips: "Clips", steps: "Steps", device: "Device", mixer: "Mixer", arrangement: "Arrangement" };
 export const block = (kind, place = {}) => ({ block: kind, name: NAMES[kind], ...SIZES[kind], x: 0, y: 0, ...place });
 
 /** A control for several addresses, none yet. */
