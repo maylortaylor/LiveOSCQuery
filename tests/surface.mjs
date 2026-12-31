@@ -97,7 +97,7 @@ for (const kind of ["all", "grid", "mixer", "empty"]) {
   for (const { items } of made.pages) for (const item of items) assert.ok(fits(items, item, item), kind);
   assert.deepEqual(parse(JSON.stringify(made)), made);
 }
-assert.deepEqual(ready("all", "x").pages.map(({ name }) => name), ["Clips", "Steps", "Mixer", "Device"]);
+assert.deepEqual(ready("all", "x").pages.map(({ name }) => name), ["Clips", "Steps", "Mixer", "Device", "Arrangement"]);
 for (const kind of Object.keys(SIZES)) assert.equal(add(blank("x"), 0, block(kind)), 0, "fits an empty page");
 
 // the set keeps the whole surface, blocks included (/live/surfaces), and nothing but surfaces
@@ -107,7 +107,7 @@ for (const kind of Object.keys(SIZES)) assert.equal(add(blank("x"), 0, block(kin
   add(mine, 0, block("mixer"));
   const kept = fromSet(JSON.stringify({ format: 1, surfaces: [all, mine, 7, { pages: "no" }, null] }));
   assert.deepEqual(kept, { format: 1, surfaces: [all, mine] });
-  assert.equal(kept.surfaces[0].pages.flatMap(({ items }) => items).filter(item => item.block).length, 6);
+  assert.equal(kept.surfaces[0].pages.flatMap(({ items }) => items).filter(item => item.block).length, 7);
   assert.deepEqual(fromSet(""), { format: 1, surfaces: [] });
   assert.deepEqual(fromSet("not json"), { format: 1, surfaces: [] });
   assert.equal(fromSet(JSON.stringify({ surfaces: Array(150).fill(mine) })).surfaces.length, 100);
