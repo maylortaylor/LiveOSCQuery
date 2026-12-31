@@ -42,7 +42,7 @@ export const nextAxis = targets => { const ups = targets.filter(({ axis }) => ax
 export function ready(kind, name) {
   const page = (name, ...items) => ({ name, items }), under = kind => page(NAMES[kind], block("device"), block(kind, { y: 2 }));
   const pages = { grid: [under("clips"), under("steps")], mixer: [page("Mixer", block("mixer"))], empty: [page("1")] };
-  pages.all = [...pages.grid, ...pages.mixer, page("Device", block("device", { h: 8 }))];
+  pages.all = [...pages.grid, ...pages.mixer, page("Device", block("device", { h: 8 })), page("Arrangement", block("arrangement", { h: 8 }))];
   return { ...blank(name), pages: pages[kind] };
 }
 
